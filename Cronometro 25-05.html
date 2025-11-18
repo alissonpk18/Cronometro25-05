@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8" />
+    <title>Cronômetro + Pausa 25/5</title>
+
+    <!-- Bootstrap CSS (via npm) -->
+    <link
+     href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css"
+     rel="stylesheet"
+     integrity="sha384-RQLoA8c3p2QVWwtIg9jQLhMiwq8EA5g8E17vK3nn+Gf2N4ZK1g47Z4a8P2s3Zk9t"
+     crossorigin="anonymous"
+     />
+
+
+    <style>
+        body {
+            background: radial-gradient(circle at top, #1d4ed8 0, #020617 45%, #000 100%);
+        }
+        #timer {
+            font-size: 3.5rem;
+            font-weight: 700;
+            letter-spacing: 0.05em;
+            color: #f9fafb;
+        }
+        .mode-text {
+            font-size: 0.9rem;
+        }
+        .table-wrapper {
+            max-height: 220px;
+            overflow-y: auto;
+        }
+    </style>
+</head>
+<body class="text-light d-flex justify-content-center align-items-center min-vh-100">
+
+<div class="container">
+    <div class="row justify-content-center">
+        <div class="col-12 col-md-6 col-lg-5">
+            <div class="card bg-dark border border-primary shadow-lg">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <div>
+                        <h5 class="card-title mb-0">Cronômetro 25/5</h5>
+                        <small class="text-secondary">Foco + pausa proporcional</small>
+                    </div>
+                    <span id="modeBadge" class="badge text-bg-secondary">Pronto</span>
+                </div>
+
+                <div class="card-body text-center">
+                    <p id="status" class="mode-text text-info mb-1">
+                        Pronto para iniciar foco
+                    </p>
+
+                    <div id="timer" class="mb-2">
+                        00:00
+                    </div>
+
+                    <div class="btn-group mb-2" role="group" aria-label="Controles do cronômetro">
+                        <button id="startBtn" type="button" class="btn btn-success">
+                            Iniciar foco
+                        </button>
+                        <button id="pauseBtn" type="button" class="btn btn-primary" disabled>
+                            Pausar
+                        </button>
+                        <button id="resetBtn" type="button" class="btn btn-outline-danger" disabled>
+                            Resetar
+                        </button>
+                    </div>
+
+                    <div class="mb-1">
+                        <small class="text-secondary">Sessões concluídas (25 min):</small>
+                        <span id="sessionCount" class="badge text-bg-success ms-1">0</span>
+                    </div>
+
+                    <!-- Barra de progresso da pausa -->
+                    <div id="breakProgressWrapper" class="mt-2 d-none">
+                        <small class="text-secondary d-block mb-1">Progresso da pausa</small>
+                        <div class="progress" role="progressbar"
+                             aria-valuemin="0" aria-valuemax="100">
+                            <div id="breakProgress"
+                                 class="progress-bar progress-bar-striped progress-bar-animated"
+                                 style="width: 0%">0%</div>
+                        </div>
+                    </div>
+
+                    <!-- Motivação -->
+                    <div id="motivation" class="text-secondary small mt-2">
+                        Foco agora, resultado depois.
+                    </div>
+
+                    <!-- Tabela de sessões -->
+                    <div class="table-wrapper mt-3">
+                        <table class="table table-dark table-striped table-sm mb-0">
+                            <thead class="table-secondary text-dark">
+                                <tr>
+                                    <th scope="col">#</th>
+                                    <th scope="col">Status</th>
+                                    <th scope="col">Estudo</th>
+                                    <th scope="col">Pausa</th>
+                                    <th scope="col">Faltou p/ 25:00</th>
+                                </tr>
+                            </thead>
+                            <tbody id="sessionTableBody">
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="card-footer text-center text-muted small">
+                    Sessão completa = 25:00 de foco
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    // Configurações
+    const FOCUS_TARGET = 25 * 60;       // 25 minutos em segundos
+    const BREAK_RATIO = 5 / 25;         // Pausa proporcional 25/5
+
+    // Estado
+    let intervalId = null;
+    let mode = "idle";                  // "idle" | "focus" | "break"
+    let isPaused = false;
+    let elapsed = 0;                    // segundos de foco (contador)
+    let remaining = 0;                  // segundos restantes da pausa
+    let breakTotal = 0;                 // segundos totais de pausa atual
+    let cycleFocusSeconds = 0;          // foco da sessão atual
+    let completedSessions = 0;          // apenas sessões completas (25 min)
+    let totalSessions = 0;              // todas as tentativas (completas ou não)
+
+    // Elementos
+    const statusEl = document.getElementById("status");
+    const timerEl = document.getElementById("timer");
+    const startBtn = document.getElementById("startBtn");
+    const pauseBtn = document.getElementById("pauseBtn");
+    const resetBtn = document.getElementById("resetBtn");
+    const sessionCountEl = document.getElementById("sessionCount");
+    const modeBadge = document.getElementById("modeBadge");
+    const breakProgressWrapper = document.getElementById("breakProgressWrapper");
+    const breakProgressBar = document.getElementById("breakProgress");
+    const motivationEl = document.getElementById("motivation");
+    const sessionTableBody = document.getElementById("sessionTableBody");
+
+    // Frases simples
+    const MOTIVATION_FOCUS = [
+        "Foco agora, resultado depois.",
+        "Um bloco de estudo por vez.",
+        "Seu eu do futuro agradece.",
+        "Estudar também é investir."
+    ];
+    const MOTIVATION_BREAK = [
+        "Respira, alonga, toma água.",
+        "Pausa inteligente, não procrastinação.",
+        "Relaxa a mente para voltar mais forte."
+    ];
+    const MOTIVATION_IDLE = [
+        "Quando você começa, já está na frente de muitos.",
+        "Defina um propósito para este bloco.",
+        "Pequenos blocos constroem grandes resultados."
+    ];
+
+    // Utilidades
+    function formatTime(sec) {
+        sec = Math.max(0, Math.floor(sec));
+        const m = Math.floor(sec / 60);
+        const s = sec % 60;
+        return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+    }
+
+    function setBadge(text, typeClass) {
+        modeBadge.textContent = text;
+        modeBadge.className = "badge " + typeClass;
+    }
+
+    function setMotivation(arr) {
+        if (!arr || arr.length === 0) return;
+        const idx = Math.floor(Math.random() * arr.length);
+        motivationEl.textContent = arr[idx];
+    }
+
+    function beep(freq, durationMs) {
+        try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            const ctx = new AudioCtx();
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+
+            osc.frequency.value = freq;
+            osc.type = "sine";
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+
+            const now = ctx.currentTime;
+            gain.gain.setValueAtTime(0.15, now);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + durationMs / 1000);
+
+            osc.start(now);
+            osc.stop(now + durationMs / 1000 + 0.05);
+        } catch (e) {
+            // Se der erro (navegador muito travado), só ignora
+        }
+    }
+
+    function updateBreakProgress() {
+        if (mode !== "break" || breakTotal <= 0) {
+            breakProgressWrapper.classList.add("d-none");
+            breakProgressBar.style.width = "0%";
+            breakProgressBar.textContent = "0%";
+            return;
+        }
+        const done = breakTotal - remaining;
+        const pct = Math.min(100, Math.max(0, Math.round((done / breakTotal) * 100)));
+        breakProgressWrapper.classList.remove("d-none");
+        breakProgressBar.style.width = pct + "%";
+        breakProgressBar.textContent = pct + "%";
+    }
+
+    function updateDisplay() {
+        if (mode === "focus") {
+            timerEl.textContent = formatTime(elapsed);
+            statusEl.textContent = "Foco (cronômetro)";
+            setBadge("Foco", "text-bg-success");
+        } else if (mode === "break") {
+            timerEl.textContent = formatTime(remaining);
+            statusEl.textContent = "Pausa (contagem regressiva)";
+            setBadge("Pausa", "text-bg-info");
+        } else {
+            timerEl.textContent = formatTime(0);
+            statusEl.textContent = "Pronto para iniciar foco";
+            setBadge("Pronto", "text-bg-secondary");
+        }
+
+        if (isPaused && mode !== "idle") {
+            statusEl.textContent += " (Pausado)";
+            setBadge("Pausado", "text-bg-warning");
+        }
+
+        updateBreakProgress();
+    }
+
+    function clearTimer() {
+        if (intervalId !== null) {
+            clearInterval(intervalId);
+            intervalId = null;
+        }
+    }
+
+    function registerSession(focusSeconds, breakSeconds) {
+        totalSessions++;
+        const missing = Math.max(0, FOCUS_TARGET - focusSeconds);
+        const complete = focusSeconds >= FOCUS_TARGET;
+        const statusText = complete ? "Completa" : "Incompleta";
+
+        if (complete) {
+            completedSessions++;
+            sessionCountEl.textContent = completedSessions;
+        }
+
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+            <th scope="row">${totalSessions}</th>
+            <td>${statusText}</td>
+            <td>${formatTime(focusSeconds)}</td>
+            <td>${breakSeconds > 0 ? formatTime(breakSeconds) : "-"}</td>
+            <td>${missing > 0 ? formatTime(missing) : "00:00"}</td>
+        `;
+        // linha mais recente no topo
+        sessionTableBody.prepend(tr);
+    }
+
+    function resetToIdle(resetAll) {
+        clearTimer();
+        mode = "idle";
+        isPaused = false;
+        elapsed = 0;
+        remaining = 0;
+        breakTotal = 0;
+        cycleFocusSeconds = 0;
+
+        startBtn.disabled = false;
+        pauseBtn.disabled = true;
+        resetBtn.disabled = false;
+
+        startBtn.textContent = "Iniciar foco";
+        pauseBtn.textContent = "Pausar";
+
+        if (resetAll) {
+            completedSessions = 0;
+            totalSessions = 0;
+            sessionCountEl.textContent = "0";
+            sessionTableBody.innerHTML = "";
+        }
+
+        setMotivation(MOTIVATION_IDLE);
+        updateDisplay();
+    }
+
+    function startFocus() {
+        clearTimer();
+        mode = "focus";
+        isPaused = false;
+        elapsed = 0;
+        breakTotal = 0;
+        remaining = 0;
+        cycleFocusSeconds = 0;
+
+        startBtn.disabled = false;
+        startBtn.textContent = "Parar foco";
+        pauseBtn.disabled = false;
+        resetBtn.disabled = false;
+
+        setMotivation(MOTIVATION_FOCUS);
+        updateDisplay();
+        intervalId = setInterval(tick, 1000);
+    }
+
+    function prepareStopFocus() {
+        clearTimer();
+        isPaused = false;
+
+        if (elapsed <= 0) {
+            alert("Nenhum tempo de foco registrado.");
+            resetToIdle(false);
+            return;
+        }
+
+        cycleFocusSeconds = elapsed;
+        const missing = Math.max(0, FOCUS_TARGET - cycleFocusSeconds);
+        const breakSecondsRaw = cycleFocusSeconds * BREAK_RATIO;
+        const breakSeconds = Math.max(1, Math.round(breakSecondsRaw));
+
+        beep(880, 300); // som de fim de foco
+
+        let msg = "Foco encerrado.\n";
+        msg += "Tempo de foco: " + formatTime(cycleFocusSeconds) + "\n";
+        if (missing > 0) {
+            msg += "Faltam " + formatTime(missing) + " para completar 25:00.\n";
+        } else {
+            msg += "Meta de 25:00 atingida!\n";
+        }
+        msg += "Pausa sugerida (25/5): " + formatTime(breakSeconds) + "\n\n";
+        msg += "Iniciar pausa agora?";
+
+        if (!confirm(msg)) {
+            // Sessão termina sem pausa
+            registerSession(cycleFocusSeconds, 0);
+            resetToIdle(false);
+            return;
+        }
+
+        // Iniciar pausa
+        mode = "break";
+        remaining = breakSeconds;
+        breakTotal = breakSeconds;
+        startBtn.disabled = true;
+        pauseBtn.disabled = false;
+        pauseBtn.textContent = "Pausar";
+
+        setMotivation(MOTIVATION_BREAK);
+        updateDisplay();
+        intervalId = setInterval(tick, 1000);
+    }
+
+    function endBreak() {
+        clearTimer();
+        remaining = 0;
+        updateDisplay();
+        beep(440, 400); // som fim da pausa
+        alert("Pausa concluída!");
+
+        // Registra sessão com foco + pausa
+        registerSession(cycleFocusSeconds, breakTotal);
+
+        if (confirm("Deseja iniciar um novo foco?")) {
+            resetToIdle(false);
+            startFocus();
+        } else {
+            resetToIdle(false);
+        }
+    }
+
+    function tick() {
+        if (mode === "focus") {
+            elapsed++;
+            updateDisplay();
+        } else if (mode === "break") {
+            if (remaining <= 0) {
+                endBreak();
+                return;
+            }
+            remaining--;
+            updateDisplay();
+        }
+    }
+
+    function togglePause() {
+        if (mode === "idle") return;
+
+        if (!isPaused) {
+            if (!confirm("Pausar o temporizador?")) return;
+            clearTimer();
+            isPaused = true;
+            pauseBtn.textContent = "Retomar";
+            updateDisplay();
+        } else {
+            if (!confirm("Retomar o temporizador?")) return;
+            isPaused = false;
+            pauseBtn.textContent = "Pausar";
+            if (mode === "focus" || mode === "break") {
+                intervalId = setInterval(tick, 1000);
+            }
+        }
+    }
+
+    // Eventos dos botões
+    startBtn.addEventListener("click", function () {
+        if (mode === "idle") {
+            startFocus();
+        } else if (mode === "focus") {
+            prepareStopFocus();
+        }
+    });
+
+    pauseBtn.addEventListener("click", togglePause);
+
+    resetBtn.addEventListener("click", function () {
+        if (!confirm("Zerar cronômetro, histórico e contador de sessões?")) return;
+        resetToIdle(true);
+    });
+
+    // Estado inicial
+    resetToIdle(true);
+})();
+</script>
+
+<!-- Bootstrap JS (bundle com Popper) -->
+<script
+  src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"
+  integrity="sha384-Mn6b5Jp/o8fvLzZlIYdTr4tS6+yR1R2Dt3hJ8ymh54GPrzvH3gEx3ZLRk6Mh9YQF"
+  crossorigin="anonymous"
+></script>
+
+</body>
+</html>
